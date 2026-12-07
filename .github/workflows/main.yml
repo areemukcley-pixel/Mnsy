@@ -1,0 +1,80 @@
+
+name: Windows-RDP-PRO
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Enable Windows RDP
+        shell: powershell
+        env:
+          RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if ([string]::IsNullOrWhiteSpace($env:RDP_PASSWORD)) {
+            throw "Add RDP_PASSWORD to GitHub Secrets"
+          }
+
+          $Password = ConvertTo-SecureString `
+            $env:RDP_PASSWORD -AsPlainText -Force
+
+          Set-LocalUser -Name "runneradmin" `
+            -Password $Password
+
+          Set-ItemProperty `
+            -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" -Value 0
+
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+
+          Write-Host "RDP ENABLED SUCCESSFULLY"
+
+      - name: Download Bore Tunnel
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $URL = "https://github.com/ekzhang/bore/releases/download/v0.5.1/bore-v0.5.1-x86_64-pc-windows-msvc.zip"
+
+          Invoke-WebRequest -Uri $URL -OutFile bore.zip
+
+          Expand-Archive bore.zip -DestinationPath bore -Force
+
+          $Bore = Get-ChildItem bore -Filter bore.exe -Recurse |
+            Select-Object -First 1
+
+          if (-not $Bore) {
+            throw "Bore executable not found"
+          }
+
+          Copy-Item $Bore.FullName .\bore.exe
+
+          Write-Host "BORE DOWNLOADED"
+
+      - name: Start Bore Tunnel
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "================================"
+          Write-Host "WINDOWS RDP PRO"
+          Write-Host "USERNAME: runneradmin"
+          Write-Host "PASSWORD: GitHub Secret"
+          Write-Host "================================"
+
+          # Public Bore relay: RDP is exposed publicly.
+          # Use only with an independently protected access layer.
+          .\bore.exe local 3389 --to bore.pub
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Bore tunnel stopped unexpectedly"
+          }
